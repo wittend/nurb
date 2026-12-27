@@ -35,11 +35,19 @@ use tauri::{AppHandle, Manager, RunEvent, State};
 
 pub use process::managed_child;
 
-#[tauri::command]
+/// Off the main thread, because on Linux the first answer runs bubblewrap.
+#[tauri::command(async)]
 fn platform_info() -> serde_json::Value {
+    #[cfg(target_os = "linux")]
+    let problem = acp::sandbox::problem().map(|problem| problem.id());
+    #[cfg(not(target_os = "linux"))]
+    let problem = None::<&str>;
+    let sandbox = if cfg!(target_os = "macos") { "seatbelt" } else { "bubblewrap" };
     serde_json::json!({
         "os": std::env::consts::OS,
-        "agentSandbox": if cfg!(target_os = "macos") { "seatbelt" } else { "none" },
+        "agentSandbox": if acp::sandbox::confined() { sandbox } else { "none" },
+        // Linux only: what stops the agent sandbox, so the app can say how to fix it.
+        "agentSandboxProblem": problem,
         "workerSandbox": if cfg!(target_os = "macos") { "seatbelt" } else { "none" },
         // On Linux only the AppImage can replace itself; a .deb is updated by
         // downloading the next one.

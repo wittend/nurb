@@ -44,6 +44,7 @@ import ProjectPanel from "./ProjectPanel";
 import { openInSlicer, saveToDownloads } from "./downloads";
 import { isDraft, moveTargets, titleCase } from "./parts";
 import ProjectPicker from "./ProjectPicker";
+import SandboxNotice from "./SandboxNotice";
 import SharedPartDialog from "./SharedPartDialog";
 import Setup from "./Setup";
 import HeaderTabs, { type TabView } from "./HeaderTabs";
@@ -1132,17 +1133,19 @@ function App() {
   const app = (
     <>
       <div data-screen="workspace" hidden={screen !== "workspace"}>
-        {error ? (
-          <div
-            role="alert"
-            className="panel fixed top-[76px] left-1/2 z-20 flex -translate-x-1/2 items-center gap-3 px-3 py-2"
-          >
-            <span className="mono-label text-fail">{error}</span>
-            <button type="button" className="btn-label text-muted hover:text-ink" onClick={() => setError(null)}>
-              Dismiss
-            </button>
-          </div>
-        ) : null}
+        {/* One spot for notices over the part, so an error and the sandbox
+            notice stack instead of covering each other. */}
+        <div className="pointer-events-none fixed top-[76px] left-1/2 z-20 flex w-max max-w-[min(520px,90vw)] -translate-x-1/2 flex-col items-center gap-2 *:pointer-events-auto">
+          <SandboxNotice />
+          {error ? (
+            <div role="alert" className="panel flex items-center gap-3 px-3 py-2">
+              <span className="mono-label text-fail">{error}</span>
+              <button type="button" className="btn-label text-muted hover:text-ink" onClick={() => setError(null)}>
+                Dismiss
+              </button>
+            </div>
+          ) : null}
+        </div>
         <PartView
           project={project}
           chatHidden={chatHidden}

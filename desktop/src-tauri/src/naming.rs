@@ -73,7 +73,7 @@ pub(crate) async fn name_part(app: tauri::AppHandle, agent: String, text: String
     // A scratch folder to stand in, under the same sandbox every agent runs in.
     let cwd = std::env::temp_dir().join("nurb-naming");
     std::fs::create_dir_all(&cwd).ok()?;
-    let (program, args) = sandbox::wrap(program, args, &cwd, &launcher.engine_root());
+    let (program, args, _guard) = sandbox::wrap(program, args, &cwd, &launcher.engine_root(), kind).ok()?;
     let mut command = tokio::process::Command::new(program);
     command
         .args(args)

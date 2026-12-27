@@ -246,9 +246,11 @@ async fn probe_tools(
     let cwd = data.join("probe").join(kind.id());
     std::fs::create_dir_all(&cwd).ok()?;
     let (program, args) = launcher.adapter(kind);
-    let (program, args) = sandbox::wrap(program, args, &cwd, &launcher.engine_root());
+    let (program, args, guard) = sandbox::wrap(program, args, &cwd, &launcher.engine_root(), kind).ok()?;
     let config = agent_config(&launcher, kind, program, args);
-    let (stdin, stdout, stderr, child) = AcpAgent::new(config).spawn_process().ok()?;
+    let spawned = AcpAgent::new(config).spawn_process();
+    drop(guard);
+    let (stdin, stdout, stderr, child) = spawned.ok()?;
     let pgid = child.id() as i32;
     drain_stderr(kind, stderr);
     let said = Arc::new(Mutex::new(String::new()));
@@ -535,12 +537,12 @@ async fn agent_sessions(
     String,
 > {
     let (program, args) = launcher.adapter(kind);
-    let (program, args) = sandbox::wrap(program, args, &project, &launcher.engine_root());
+    let (program, args, guard) = sandbox::wrap(program, args, &project, &launcher.engine_root(), kind)?;
     let config = agent_config(&launcher, kind, program, args);
     let agent = AcpAgent::new(config);
-    let (stdin, stdout, stderr, child) = agent
-        .spawn_process()
-        .map_err(|error| friendly(kind, error))?;
+    let spawned = agent.spawn_process();
+    drop(guard);
+    let (stdin, stdout, stderr, child) = spawned.map_err(|error| friendly(kind, error))?;
     let pgid = child.id() as i32;
     drain_stderr(kind, stderr);
     let listed = tokio::time::timeout(
@@ -1637,9 +1639,10 @@ const FULL_ACCESS: &str = "agent-full-access";
 /// inside the app's Seatbelt profile. Every command it wraps dies with exit 71,
 /// and apply_patch has no escalation path, so Codex can never edit a file.
 /// Full access here is still only as wide as the profile the app already
-/// spawned the adapter under.
-fn full_access_mode(kind: AgentKind, modes: Option<&SessionModeState>) -> Option<SessionModeId> {
-    if !cfg!(target_os = "macos") || kind != AgentKind::Codex {
+/// spawned the adapter under. The same holds inside bubblewrap on Linux. Where
+/// the app confines nothing, Codex keeps its own sandbox, which is all there is.
+fn full_access_mode(kind: AgentKind, modes: Option<&SessionModeState>, confined: bool) -> Option<SessionModeId> {
+    if !confined || kind != AgentKind::Codex {
         return None;
     }
     modes?
@@ -1650,7 +1653,7 @@ fn full_access_mode(kind: AgentKind, modes: Option<&SessionModeState>) -> Option
 }
 
 /// Sends session/set_mode when the session offers full access. The app's
-/// Seatbelt profile is the guard, so this is "write only where the app says",
+/// sandbox is the guard, so this is "write only where the app says",
 /// not "write anywhere".
 async fn set_full_access(
     cx: &ConnectionTo<Agent>,
@@ -1658,7 +1661,7 @@ async fn set_full_access(
     kind: AgentKind,
     modes: Option<&SessionModeState>,
 ) {
-    let Some(mode_id) = full_access_mode(kind, modes) else {
+    let Some(mode_id) = full_access_mode(kind, modes, sandbox::confined()) else {
         if kind == AgentKind::Codex {
             let _ = writeln!(
                 std::io::stderr(),
@@ -1936,10 +1939,20 @@ async fn run_chat(
         None => project.clone(),
     };
     let (program, args) = launcher.adapter(kind);
-    let (program, args) = sandbox::wrap(program, args, &cwd, &launcher.engine_root());
+    let (program, args, guard) = match sandbox::wrap(program, args, &cwd, &launcher.engine_root(), kind) {
+        Ok(wrapped) => wrapped,
+        Err(message) => {
+            let mut error = agent_client_protocol::Error::internal_error();
+            error.message = message;
+            let _ = ready_tx.send(Err(error));
+            return;
+        }
+    };
     let config = agent_config(&launcher, kind, program, args);
     let agent = AcpAgent::new(config);
-    let (stdin, stdout, stderr, child) = match agent.spawn_process() {
+    let spawned = agent.spawn_process();
+    drop(guard);
+    let (stdin, stdout, stderr, child) = match spawned {
         Ok(spawned) => spawned,
         Err(error) => {
             let _ = ready_tx.send(Err(error));
@@ -2658,7 +2671,7 @@ mod tests {
     }
 
     /// Only Codex gets full access, and only when the adapter offers it: the
-    /// app's Seatbelt profile is the guard, and Codex's own sandbox cannot nest
+    /// app's own sandbox is the guard, and Codex's own sandbox cannot nest
     /// inside it.
     #[test]
     fn full_access_is_codex_only() {
@@ -2673,12 +2686,13 @@ mod tests {
         let plain = SessionModeState::new("agent", vec![SessionMode::new("agent", "Agent")]);
 
         assert_eq!(
-            full_access_mode(AgentKind::Codex, Some(&offered)).map(|id| id.to_string()),
-            cfg!(target_os = "macos").then(|| "agent-full-access".to_string())
+            full_access_mode(AgentKind::Codex, Some(&offered), true).map(|id| id.to_string()),
+            Some("agent-full-access".to_string())
         );
-        assert!(full_access_mode(AgentKind::Codex, Some(&plain)).is_none());
-        assert!(full_access_mode(AgentKind::Codex, None).is_none());
-        assert!(full_access_mode(AgentKind::Claude, Some(&offered)).is_none());
+        assert!(full_access_mode(AgentKind::Codex, Some(&offered), false).is_none());
+        assert!(full_access_mode(AgentKind::Codex, Some(&plain), true).is_none());
+        assert!(full_access_mode(AgentKind::Codex, None, true).is_none());
+        assert!(full_access_mode(AgentKind::Claude, Some(&offered), true).is_none());
     }
 
     #[test]

@@ -31,7 +31,9 @@ export function credentialStore(platform: DesktopPlatform = desktopPlatform): st
 
 export type PlatformCapabilities = {
   os: string;
-  agentSandbox: "seatbelt" | "none";
+  agentSandbox: "seatbelt" | "bubblewrap" | "none";
+  /** Why a Linux machine has no agent sandbox; null everywhere else. */
+  agentSandboxProblem: "missing" | "blocked" | null;
   workerSandbox: "seatbelt" | "none";
   selfUpdates: boolean;
 };

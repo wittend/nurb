@@ -1,12 +1,13 @@
-//! Every allow-once request is answered on the user's behalf. On macOS the
-//! guard is the adapter's OS sandbox (sandbox.rs), which lets the agent read anything and write only inside the project and
+//! Every allow-once request is answered on the user's behalf. On macOS
+//! and Linux the guard is the adapter's OS sandbox (sandbox.rs), which lets the agent read anything and write only inside the project and
 //! the app's own directories. A dialog would ask the user to approve what
 //! the kernel already enforces, and a dialog per step teaches the user to
 //! click allow without reading. This module's parser-based predecessor
 //! proved the alternative: approximating bash's lexer misses shapes forever,
 //! and every miss was a dialog.
 //!
-//! Windows has no such sandbox yet and approves the same way, on purpose: a
+//! Windows has no such sandbox yet, and neither does a Linux machine without a
+//! usable bubblewrap. Both approve the same way, on purpose: a
 //! prompt per step makes the app unusable next to the Mac and gets clicked
 //! through unread anyway. Setup tells the person agents run with their
 //! account's access (ExecutionPermissions.tsx).
