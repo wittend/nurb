@@ -530,25 +530,26 @@ pub(crate) fn spawn_args(
     args
 }
 
-/// The child, under the same Seatbelt profile every agent runs in.
+/// The child, under the same OS sandbox every agent runs in.
 pub(crate) fn spawn(
     bin: &Path,
     args: Vec<String>,
     project: &Path,
     engine_root: &Path,
 ) -> Result<Child, String> {
-    let (program, args) = sandbox::wrap(
+    let (program, args, guard) = sandbox::wrap(
         bin.to_string_lossy().into_owned(),
         args,
         project,
         engine_root,
-    );
+        AgentKind::Claude,
+    )?;
     let mut command = tokio::process::Command::new(program);
     #[cfg(unix)]
     command.process_group(0);
     #[cfg(windows)]
     command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
-    command.args(args)
+    let child = command.args(args)
         // An npm install of claude is a node script, and the agent runs git
         // and friends: neither is on the bare PATH a Finder launch gets.
         .env("PATH", crate::env::user_path())
@@ -557,7 +558,9 @@ pub(crate) fn spawn(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
-        .map_err(|e| format!("could not start Claude: {e}"))
+        .map_err(|e| format!("could not start Claude: {e}"));
+    drop(guard);
+    child
 }
 
 /// Installed, current enough, and signed in. All three are cheap, and each

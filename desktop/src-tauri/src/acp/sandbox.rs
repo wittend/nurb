@@ -1,6 +1,8 @@
-//! On macOS, Seatbelt enforces the file boundary described below. Windows and
-//! Linux have no such boundary yet: agents run with the person's own access, and
-//! a Windows managed-child Job only owns process lifetime (see policy.rs).
+//! On macOS, Seatbelt enforces the file boundary described below. On Linux,
+//! bubblewrap and seccomp enforce it (sandbox/linux.rs), and a machine without a
+//! usable bubblewrap runs agents unconfined and says so in the app. Windows has
+//! no such boundary yet: agents run with the person's own access, and a Windows
+//! managed-child Job only owns process lifetime (see policy.rs).
 //! The macOS sandbox used to be approximated
 //! in policy.rs by a shell-command parser deciding which permission requests
 //! to auto-allow, and it lost by construction: bash's lexer is the spec, any
@@ -16,12 +18,33 @@
 //! temp and cache trees macOS assigns, and the state directories of the
 //! agents the app ships. If a future change wants a user-typed path or a
 //! setting here, it is the wrong change.
-// The Seatbelt profile is macOS-only; Linux builds none of it.
+// The Seatbelt profile is macOS-only; Linux shares only the writable roots.
 #![cfg_attr(target_os = "linux", allow(dead_code))]
 
 use std::path::{Path, PathBuf};
 
+use crate::agents::AgentKind;
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::{problem, Guard};
+
+/// What the caller holds until the child has been spawned. Only Linux has
+/// something to hold: the filter bwrap inherits.
+#[cfg(not(target_os = "linux"))]
+pub(crate) struct Guard;
+
+/// Whether agents on this machine run inside the boundary.
+pub(crate) fn confined() -> bool {
+    #[cfg(target_os = "linux")]
+    return problem().is_none();
+    #[cfg(not(target_os = "linux"))]
+    return cfg!(target_os = "macos");
+}
+
 /// On macOS, sandbox-exec applies the profile and execs the target in place.
+/// On Linux, bwrap does the same with mounts.
 /// Windows uses the managed child for cancellation and keeps the provider's
 /// permissions. Unix process groups and Windows Jobs own all descendants.
 pub(crate) fn wrap(
@@ -29,17 +52,22 @@ pub(crate) fn wrap(
     args: Vec<String>,
     project: &Path,
     engine_root: &Path,
-) -> (String, Vec<String>) {
-    #[cfg(not(target_os = "macos"))]
+    kind: AgentKind,
+) -> Result<(String, Vec<String>, Guard), String> {
+    #[cfg(target_os = "linux")]
+    return linux::wrap(program, args, project, engine_root, kind);
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
-        let _ = (project, engine_root);
-        return crate::process::managed_args(program, args);
+        let _ = (project, engine_root, kind);
+        let (program, args) = crate::process::managed_args(program, args);
+        return Ok((program, args, Guard));
     }
     #[cfg(target_os = "macos")]
     {
+    let _ = kind;
     let mut wrapped = vec!["-p".into(), profile(project, engine_root), program];
     wrapped.extend(args);
-    ("/usr/bin/sandbox-exec".into(), wrapped)
+    Ok(("/usr/bin/sandbox-exec".into(), wrapped, Guard))
     }
 }
 
@@ -138,10 +166,14 @@ fn writable_roots(project: &Path, engine_root: &Path) -> Vec<PathBuf> {
     // /var/folders/...) and its sibling cache tree; child shells inherit the
     // same confstr answers.
     let temp = std::env::temp_dir();
+    #[cfg(not(target_os = "linux"))]
     if let Some(user_dir) = temp.parent() {
         push(user_dir.join("C"));
     }
     push(temp);
+    // Tools write to /tmp by name, whatever TMPDIR says.
+    #[cfg(target_os = "linux")]
+    push(PathBuf::from("/tmp"));
     if let Some(home) = home() {
         // Tool caches (uv resolves to ~/Library/Caches, npm to ~/.npm,
         // XDG-style tools to ~/.cache) and nurb's own config.

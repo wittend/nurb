@@ -40,10 +40,10 @@ jobs:
       NURB_SENTRY_DSN: ${{ secrets.NURB_SENTRY_DSN }}
     steps:
       - uses: actions/checkout@v4
-      - name: Install the Tauri Linux prerequisites
+      - name: Install the Tauri Linux prerequisites, and bubblewrap for the agent sandbox tests
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev bubblewrap
       - uses: actions/setup-node@v4
         with:
           node-version: "24"

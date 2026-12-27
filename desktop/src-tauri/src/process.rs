@@ -126,6 +126,10 @@ pub fn signal_tree(pid: i32, signal: i32) {
     if pid <= 0 {
         return;
     }
+    #[cfg(target_os = "linux")]
+    if signal != KILL && signal_sandboxed(pid, signal) {
+        return;
+    }
     #[cfg(unix)]
     unsafe {
         libc::killpg(pid, signal);
@@ -135,6 +139,29 @@ pub fn signal_tree(pid: i32, signal: i32) {
         let _ = signal;
         terminate_pid(pid as u32);
     }
+}
+
+/// A sandboxed agent's group is led by bwrap, which dies on a polite signal and
+/// takes the agent with it before it can finish up (Claude answers an interrupt
+/// with its last result). So the signal goes to everything in the group but
+/// bwrap, which then exits with the agent. False when there is no agent to tell:
+/// not a sandbox, or one still starting.
+#[cfg(target_os = "linux")]
+fn signal_sandboxed(pgid: i32, signal: i32) -> bool {
+    let is_bwrap = |pid: i32| std::fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|name| name.trim() == "bwrap");
+    if !is_bwrap(pgid) {
+        return false;
+    }
+    let Ok(processes) = std::fs::read_dir("/proc") else {
+        return false;
+    };
+    let mut told = false;
+    for pid in processes.flatten().filter_map(|entry| entry.file_name().to_str()?.parse::<i32>().ok()) {
+        if unsafe { libc::getpgid(pid) } == pgid && !is_bwrap(pid) {
+            told |= unsafe { libc::kill(pid, signal) } == 0;
+        }
+    }
+    told
 }
 
 pub fn signal_pid(pid: i32, signal: i32) {

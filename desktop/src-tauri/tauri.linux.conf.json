@@ -22,7 +22,7 @@
     "linux": {
       "deb": {
         "depends": ["curl", "xz-utils"],
-        "recommends": ["libsecret-tools"],
+        "recommends": ["bubblewrap", "libsecret-tools"],
         "desktopTemplate": "linux/nurb.desktop"
       }
     }
